@@ -1,0 +1,179 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# vsc.example — Sanitized CLI Bridge Helper for cloudroom-vps
+#
+# Install on your Cloudroom Linux VPS at /usr/local/bin/vsc (chmod 0755) so
+# remote Hermes Agent threads can inspect and propose gated edits against your
+# live VS Code workspace over the SSH reverse tunnel (127.0.0.1:19840).
+#
+# Can also run `vsc tunnel-check` from a workstation to verify Tailscale/SSH
+# connectivity to Cloudroom Core on the remote VPS.
+# ==============================================================================
+
+set -euo pipefail
+
+CLOUDROOM_HOST="${CLOUDROOM_HOST:-100.x.y.z}"
+CLOUDROOM_SSH_USER="${CLOUDROOM_SSH_USER:-your_ssh_user}"
+CLOUDROOM_PORT="${CLOUDROOM_PORT:-9840}"
+CLOUDROOM_BRIDGE_HOST="${CLOUDROOM_BRIDGE_HOST:-127.0.0.1}"
+CLOUDROOM_BRIDGE_PORT="${CLOUDROOM_BRIDGE_PORT:-19840}"
+VSC_BRIDGE_URL="${VSC_BRIDGE_URL:-http://${CLOUDROOM_BRIDGE_HOST}:${CLOUDROOM_BRIDGE_PORT}}"
+VSC_SESSION_ID="${VSC_SESSION_ID:-}"
+
+usage() {
+  cat <<'EOF'
+Usage:
+  vsc status                           Show active VS Code workspace, mode, gate, and open tabs
+  vsc list [glob]                      List workspace files (optional glob, e.g. "src/**/*.ts")
+  vsc read <rel/path> [start] [end]    Read workspace file (or 1-based inclusive line slice)
+  vsc edit <rel/path> << 'EOF'         Propose SEARCH/REPLACE edit(s) via stdin (gated by Yes/No)
+  vsc write <rel/path> << 'EOF'        Propose full file create/overwrite via stdin (gated by Yes/No)
+  vsc diag                             Fetch live VS Code language-server diagnostics
+  vsc run "<command>"                  Propose shell command in VS Code "Hermes" terminal
+  vsc tunnel-check                     Verify Tailscale SSH reachability to CLOUDROOM_HOST:CLOUDROOM_PORT
+
+Environment Overrides:
+  CLOUDROOM_HOST=100.x.y.z
+  CLOUDROOM_SSH_USER=your_ssh_user
+  CLOUDROOM_PORT=9840
+  CLOUDROOM_BRIDGE_PORT=19840
+  VSC_SESSION_ID=cr_vscode-working-01
+EOF
+}
+
+cmd="${1:-help}"
+if [[ $# -gt 0 ]]; then
+  shift
+fi
+
+case "${cmd}" in
+  help|-h|--help)
+    usage
+    exit 0
+    ;;
+
+  tunnel-check)
+    if [[ "${CLOUDROOM_HOST}" == "100.x.y.z" || "${CLOUDROOM_SSH_USER}" == "your_ssh_user" ]]; then
+      echo "Error: Set CLOUDROOM_HOST and CLOUDROOM_SSH_USER before running tunnel-check." >&2
+      exit 1
+    fi
+    ssh -o BatchMode=yes -o ConnectTimeout=6 "${CLOUDROOM_SSH_USER}@${CLOUDROOM_HOST}" \
+      "ss -tln | grep -q ':${CLOUDROOM_PORT} ' && echo 'Cloudroom Core listening on :${CLOUDROOM_PORT}'"
+    exit 0
+    ;;
+
+  status|list|read|edit|write|diag|run)
+    python3 - "${cmd}" "${VSC_BRIDGE_URL}" "${VSC_SESSION_ID}" "$@" <<'PY'
+import json
+import re
+import sys
+import urllib.error
+import urllib.request
+
+cmd = sys.argv[1]
+base_url = sys.argv[2].rstrip("/")
+session_id = sys.argv[3].strip()
+args = sys.argv[4:]
+
+
+def call_bridge(method: str, route: str, payload=None):
+    headers = {"Accept": "application/json"}
+    if session_id:
+        headers["X-Vsc-Session-Id"] = session_id
+    data = None
+    if payload is not None:
+        if session_id and isinstance(payload, dict) and "session_id" not in payload:
+            payload["session_id"] = session_id
+        data = json.dumps(payload).encode("utf-8")
+        headers["Content-Type"] = "application/json; charset=utf-8"
+
+    req = urllib.request.Request(f"{base_url}{route}", data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            raw = resp.read().decode("utf-8")
+            return json.loads(raw) if raw.strip() else {}
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read().decode("utf-8", errors="replace")
+        try:
+            parsed = json.loads(err_body)
+            msg = parsed.get("message") or parsed.get("error") or err_body
+        except Exception:
+            msg = err_body
+        sys.stderr.write(f"vsc {cmd} error (HTTP {exc.code}): {msg}\n")
+        sys.exit(1)
+    except urllib.error.URLError as exc:
+        sys.stderr.write(
+            f"vsc {cmd} connection error ({base_url}{route}): {exc.reason}. "
+            "Ensure VS Code is connected via Cloudroom VPS.\n"
+        )
+        sys.exit(1)
+
+
+def parse_search_replace_blocks(raw_stdin: str):
+    pattern = re.compile(
+        r"<{7}\s*SEARCH\r?\n(.*?)\r?\n={7}\r?\n(.*?)\r?\n>{7}\s*REPLACE",
+        re.DOTALL,
+    )
+    matches = list(pattern.finditer(raw_stdin))
+    if not matches:
+        sys.stderr.write(
+            "vsc edit error: stdin must contain one or more <<<<<<< SEARCH / ======= / >>>>>>> REPLACE blocks.\n"
+        )
+        sys.exit(2)
+    return [{"old_string": m.group(1), "new_string": m.group(2)} for m in matches]
+
+
+if cmd == "status":
+    res = call_bridge("GET", "/api/status")
+    print(json.dumps(res, indent=2))
+elif cmd == "list":
+    glob_arg = args[0] if args else None
+    payload = {"glob": glob_arg} if glob_arg else {}
+    res = call_bridge("POST", "/api/list", payload)
+    print(res.get("output", ""))
+elif cmd == "read":
+    if not args:
+        sys.stderr.write("Usage: vsc read <rel/path> [start_line] [end_line]\n")
+        sys.exit(2)
+    payload = {"path": args[0]}
+    if len(args) >= 2:
+        payload["start_line"] = int(args[1])
+    if len(args) >= 3:
+        payload["end_line"] = int(args[2])
+    res = call_bridge("POST", "/api/read", payload)
+    sys.stdout.write(res.get("content", ""))
+    if res.get("content", "") and not res["content"].endswith("\n"):
+        sys.stdout.write("\n")
+elif cmd == "write":
+    if not args:
+        sys.stderr.write("Usage: vsc write <rel/path> << 'EOF'\n")
+        sys.exit(2)
+    content = sys.stdin.read()
+    res = call_bridge("POST", "/api/write", {"path": args[0], "content": content})
+    print(res.get("message") or res.get("output") or "OK")
+elif cmd == "edit":
+    if not args:
+        sys.stderr.write("Usage: vsc edit <rel/path> << 'EOF'\n")
+        sys.exit(2)
+    edits = parse_search_replace_blocks(sys.stdin.read())
+    res = call_bridge("POST", "/api/edit", {"path": args[0], "edits": edits})
+    print(res.get("message") or res.get("output") or "OK")
+elif cmd == "diag":
+    res = call_bridge("GET", "/api/diagnostics")
+    print(res.get("output", ""))
+elif cmd == "run":
+    if not args:
+        sys.stderr.write('Usage: vsc run "<command>"\n')
+        sys.exit(2)
+    command_str = " ".join(args)
+    res = call_bridge("POST", "/api/terminal", {"command": command_str})
+    print(res.get("output") or res.get("message") or "")
+PY
+    ;;
+
+  *)
+    echo "Unknown vsc command: ${cmd}" >&2
+    usage >&2
+    exit 2
+    ;;
+esac

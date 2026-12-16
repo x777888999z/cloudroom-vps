@@ -1,0 +1,156 @@
+{
+  "name": "cloudroom-vps",
+  "displayName": "Cloudroom VPS",
+  "description": "Sovereign VS Code extension bridging local workspaces to a self-hosted Cloudroom + Hermes Agent runtime on a Linux VPS over Tailscale/SSH, featuring human-in-the-loop execution gates and snapshot recovery.",
+  "publisher": "x777888999z",
+  "author": "x777888999z",
+  "version": "0.1.0",
+  "license": "MIT",
+  "homepage": "https://github.com/x777888999z/cloudroom-vps#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/x777888999z/cloudroom-vps.git"
+  },
+  "engines": {
+    "vscode": "^1.93.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./dist/extension.js",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "esbuild src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --target=node20",
+    "package": "npm run typecheck && npm run build && npx vsce package --no-dependencies"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "zod": "^3.24.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "@types/vscode": "^1.93.0",
+    "@vscode/vsce": "^3.2.0",
+    "esbuild": "^0.24.0",
+    "typescript": "^5.6.0"
+  },
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "cloudroom-bar",
+          "title": "Cloudroom VPS",
+          "icon": "resources/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "cloudroom-bar": [
+        {
+          "type": "webview",
+          "id": "cloudroom.sidebar",
+          "name": "Hermes Workspace"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "cloudroom.login",
+        "title": "Cloudroom: Sign In to VPS"
+      },
+      {
+        "command": "cloudroom.disconnect",
+        "title": "Cloudroom: Disconnect VPS"
+      },
+      {
+        "command": "cloudroom.resetToken",
+        "title": "Cloudroom: Reset Saved VPS Token"
+      },
+      {
+        "command": "cloudroom.sendSelection",
+        "title": "Cloudroom: Attach Selection"
+      },
+      {
+        "command": "cloudroom.interrupt",
+        "title": "Cloudroom: Interrupt Turn"
+      },
+      {
+        "command": "cloudroom.acceptFile",
+        "title": "Cloudroom: Accept Changes"
+      },
+      {
+        "command": "cloudroom.rejectFile",
+        "title": "Cloudroom: Reject Changes"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "cloudroom.sendSelection",
+        "key": "ctrl+alt+l",
+        "mac": "cmd+alt+l",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "cloudroom.interrupt",
+        "key": "escape",
+        "when": "cloudroomBusy"
+      }
+    ],
+    "configuration": {
+      "title": "Cloudroom VPS",
+      "properties": {
+        "cloudroom.host": {
+          "type": "string",
+          "default": "100.x.y.z",
+          "description": "Tailscale IPv4 address, Tailscale MagicDNS hostname, or ~/.ssh/config alias for your Cloudroom VPS (e.g. 100.x.y.z)."
+        },
+        "cloudroom.port": {
+          "type": "number",
+          "default": 9840,
+          "minimum": 1,
+          "maximum": 65535,
+          "description": "Remote Cloudroom Core HTTP API port on the VPS (default: 9840)."
+        },
+        "cloudroom.sshUser": {
+          "type": "string",
+          "default": "your_ssh_user",
+          "description": "SSH username paired with cloudroom.host when no ~/.ssh/config alias or user@ prefix is supplied."
+        },
+        "cloudroom.sshTarget": {
+          "type": "string",
+          "default": "",
+          "description": "Optional explicit SSH target override (e.g. your_ssh_user@100.x.y.z or an ~/.ssh/config host alias). Leave empty to compose from cloudroom.sshUser and cloudroom.host."
+        },
+        "cloudroom.defaultMode": {
+          "type": "string",
+          "default": "chat",
+          "enum": [
+            "chat",
+            "agent"
+          ],
+          "description": "Default safety interlock mode at startup (chat locks all workspace file mutations and terminal execution)."
+        },
+        "cloudroom.defaultPreset": {
+          "type": "string",
+          "default": "hermes-qwen-coder",
+          "enum": [
+            "hermes-qwen-coder",
+            "hermes-ollama-local",
+            "antigravity-vps",
+            "claude-sub-sonnet",
+            "hermes-claude-api"
+          ],
+          "description": "Default engine preset for new Cloudroom sessions."
+        },
+        "cloudroom.customModel": {
+          "type": "string",
+          "default": "",
+          "description": "Optional OpenAI-compatible model identifier override (e.g. qwen/qwen-2.5-coder-32b-instruct)."
+        }
+      }
+    }
+  }
+}

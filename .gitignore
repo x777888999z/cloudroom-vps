@@ -1,0 +1,27 @@
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+!examples/.env.example
+*.pem
+*.key
+id_rsa*
+id_ed25519*
+secrets.*
+
+# Dependencies, Build Outputs, & Packages
+node_modules/
+out/
+dist/
+*.vsix
+.vscode-test/
+
+# Runtime Snapshots, Private Workloads, & Logs
+.cloudroom-snapshots/
+private-*/
+workloads/private-*
+*.log
+
+# OS Metadata
+.DS_Store
+Thumbs.db
