@@ -45,7 +45,7 @@ sequenceDiagram
     participant Hermes as hermes-agent<br/>(AGENTS.md + /usr/local/bin/vsc)
 
     Op->>Ext: Open workspace with AGENTS.md & connect over Tailscale/SSH (100.x.y.z)
-    Note over Ext: Starts in locked Chat Mode (🔒 Code disabled; mutations return HTTP 403)
+    Note over Ext: Starts in locked Chat Mode (🔒 Code disabled, mutations return HTTP 403)
     Ext->>Core: Multiplexed SSH (-L ephemeral->9840, -R 19840->local /api & /mcp)
     Op->>Ext: Send research prompt & inspect Context-Usage Telemetry ring
     Ext->>Core: POST /v1/sessions/{id}/prompts (Auth: CLOUDROOM_TOKEN)
